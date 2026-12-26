@@ -1,0 +1,71 @@
+// Run with playwright-core and Chrome against a disposable local test server only.
+const { chromium } = require('playwright-core')
+const assert = require('node:assert/strict')
+
+async function check() {
+  const browser = await chromium.launch({channel:'chrome'})
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    let release
+    const pending=new Promise(resolve=>{release=resolve})
+    await page.route('**/api/matches/demo/chat',async route=>{
+      await pending
+      await route.fulfill({status:503,json:{detail:'Temporary failure'}})
+    })
+    await page.goto('http://127.0.0.1:18764')
+    await page.waitForFunction(()=>document.querySelector('#status')?.textContent==='Live')
+    await page.locator('#nav-chat').click()
+    await page.getByText('Loading messages…').waitFor()
+    release()
+    await page.getByText('Messages unavailable.',{exact:false}).waitFor()
+    await page.click('#nav-board')
+    await page.getByText('The first result', {exact:false}).waitFor()
+    console.log('Loading, failure and empty states passed')
+    await page.locator('#account').focus()
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'account')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('dialog')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('dialog',{state:'detached'})
+    await page.keyboard.press('Enter')
+    await page.click('#switch')
+    await page.fill('#name','Test fan')
+    await page.fill('#email','qa'+Date.now()+'@example.test')
+    await page.fill('#password','synthetic-example')
+    await page.press('#password','Enter')
+    await page.waitForSelector('dialog',{state:'detached'})
+    console.log('Keyboard and signup passed')
+    for(const width of [320,375,768,896,1440]){
+      await page.setViewportSize({width,height:900})
+      await page.locator("#nav-feed").waitFor({state:width<896?"visible":"detached"})
+      for(const button of await page.locator('nav button').all()){
+        await button.press('Enter')
+        assert.equal(await button.getAttribute('aria-pressed'),'true')
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      }
+      console.log(width,await page.locator('header').evaluate(h=>h.offsetHeight))
+    }
+    await page.click('#nav-ask')
+    assert.equal(await page.locator('#questionForm button').count(),1)
+    await page.fill('#question','How many wickets?')
+    await page.press('#question','Enter')
+    await page.locator('#answer').filter({hasText:'Wickets lost this innings'}).waitFor()
+    await page.getByRole('button',{name:'Run rate?'}).click()
+    await page.locator('#answer').filter({hasText:/Run rate —|No legal ball yet/}).waitFor()
+    console.log('Typed and suggested questions passed')
+    await page.evaluate(async()=>{await navigator.serviceWorker.ready})
+    await page.waitForFunction(()=>!!navigator.serviceWorker.controller)
+    await page.context().setOffline(true)
+    const score=()=>page.locator('#seq,#runs').allTextContents()
+    const before=await score()
+    await page.reload()
+    await page.waitForSelector('#runs')
+    assert.deepEqual(await score(),before)
+    assert.equal(await page.textContent('#status'),'Offline')
+    console.log('Offline reload passed',before)
+  } finally {await browser.close()}
+}
+check().catch(error=>{console.error(error);process.exitCode=1})

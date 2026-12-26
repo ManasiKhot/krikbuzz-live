@@ -1,0 +1,30 @@
+@import "tailwindcss" source("./");
+
+@layer base {
+  body { @apply min-w-[300px] bg-[#f3f6f4] font-sans text-[#0c332c] antialiased; }
+  button:enabled { cursor: pointer; }
+  button:disabled { cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #c46519; outline-offset: 3px; }
+  h2 { @apply text-lg font-bold tracking-tight sm:text-xl; }
+  input { @apply min-w-0 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-base placeholder:text-sm placeholder:text-slate-500; }
+  label input { @apply mt-1; }
+}
+@layer components {
+  .wrap { @apply mx-auto w-[94%] max-w-[1080px]; }
+  .card { @apply min-w-0 rounded-3xl border border-slate-200 bg-white p-4 sm:p-6; }
+  .primary { @apply min-h-11 rounded-xl bg-[#073d35] px-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 sm:px-5; }
+  .link { @apply min-h-9 text-xs font-semibold text-emerald-700 hover:underline sm:text-sm; }
+  .hint { @apply text-xs leading-5 text-slate-600 sm:text-[13px]; }
+  .error { @apply text-sm text-red-800; }
+  .stadium {
+    background: linear-gradient(90deg,#063b32 10%,#063b32e6 41%,#073d3560 80%,#06443944),
+      url('/ground.svg') right center/auto 100% no-repeat, #063b32;
+  }
+  .layout { display:grid; grid-template-columns:minmax(0,1fr);gap:14px; }
+  @media(min-width:56rem) {
+    .layout { grid-template-columns:minmax(0,1.48fr) minmax(0,1fr); grid-template-rows:auto auto 1fr; gap:18px; }
+    .layout nav { grid-column:2; }
+    .feed { grid-column:1; grid-row:2/4; }
+    .panels { grid-column:2;grid-row:3; }
+  }
+}

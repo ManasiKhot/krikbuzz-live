@@ -1,0 +1,9 @@
+target/
+data/
+.env*
+local.properties
+*.log
+*.mv.db
+.DS_Store
+.idea/
+*.iml

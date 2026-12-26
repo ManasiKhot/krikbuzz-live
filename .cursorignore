@@ -1,0 +1,6 @@
+**/local.properties
+**/.env*
+**/data/
+**/node_modules/
+**/target/
+backend/src/main/resources/static/

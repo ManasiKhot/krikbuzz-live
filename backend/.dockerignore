@@ -1,0 +1,26 @@
+# Only send Maven inputs and application sources to the builder.
+**
+!.mvn/
+!.mvn/wrapper/
+!.mvn/wrapper/maven-wrapper.properties
+!mvnw
+!pom.xml
+!src/
+!src/main/
+!src/main/**
+**/local.properties*
+**/*.local.properties
+**/.env*
+**/*.db*
+**/*.sqlite*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.jks
+**/*.pfx
+**/*credentials*
+**/*secrets*
+**/*api[_-]key*
+**/data/
+**/node_modules/
+**/target/
