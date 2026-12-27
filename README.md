@@ -1,6 +1,26 @@
 # Krikbuzz Live
 
-A real-time cricket match centre built for the India AI Open AccioJob competition. Follow a simulated five-over match, predict the next over, chat with other fans and ask questions about recorded deliveries. Open the app in two tabs to watch the same score update live. By default, the simulator waits one second after each delivery finishes before starting the next. Slow deliveries won’t trigger a burst of catch-up balls.
+**[Open the live demo on Railway](https://krikbuzz-live-production-fb38300f.up.railway.app/)** · [Backend guide](backend/README.md) · [Verification results](#verification-results)
+
+**India AI Open · AccioJob**
+
+Krikbuzz Live is a real-time cricket match centre for a simulated five-over match. Each delivery updates the score, commentary and prediction window for everyone watching. When a fan reconnects, the app replays the balls they missed before resuming live updates.
+
+Open the demo in two tabs and compare the delivery numbers. Sign in to predict the next over, join chat or ask who leads the scoring. To try offline mode, load the scorecard online first, disconnect and reload. The saved score stays visible until the app reconnects.
+
+## Verification results
+
+Results for [commit `b2b17bd`](https://github.com/ManasiKhot/krikbuzz-live/commit/b2b17bdbd0915c8553afe98528275fe7e6b05dce).
+
+| Check | Recorded result |
+| --- | ---: |
+| Concurrent WebSocket clients on Railway | 50 |
+| Ordered deliveries received, 12 per client | 600/600 |
+| Maximum estimated delivery latency | 534.1 ms |
+| Maximum observed simulator interval across 125 intervals | 1.153 seconds |
+| Regular backend tests passed | 19/19 |
+
+The latency estimate measures delivery to a client. The simulator interval measures the time between consecutive balls. These are separate measurements from a specific run. They do not guarantee the same performance under different network conditions or higher load.
 
 ## Features
 
@@ -10,6 +30,16 @@ A real-time cricket match centre built for the India AI Open AccioJob competitio
 - **Ask the Match** accepts typed questions and suggestions. Try “Who is the top scorer?” or “How many sixes?”
 - **Accounts** use salted PBKDF2 password hashes, server-assigned roles and 24-hour bearer sessions. Only admins can manually add a delivery.
 - **Offline scorecard** shows the last public score saved on the device after an online visit over HTTPS or localhost. Live updates and submissions require connectivity.
+
+## Technology stack
+
+| Layer | Technologies |
+| --- | --- |
+| Browser | React 19, TypeScript, Tailwind CSS, Vite, Lucide, service worker |
+| Application | Java 21, Spring Boot, Spring JDBC, REST, raw WebSockets |
+| Storage | PostgreSQL on Railway, file-backed H2 locally, isolated H2 for tests |
+| AI | Groq with `openai/gpt-oss-20b` by default, backed by local rules |
+| Build and hosting | Maven Wrapper, Docker, Railway |
 
 ## Architecture
 
@@ -30,6 +60,14 @@ flowchart TD
 ```
 
 Java 21 and Spring Boot serve the API, WebSocket and compiled React client from one origin. Vite bundles the frontend. Edit [frontend/src](frontend/src) and keep the generated [static assets](backend/src/main/resources/static) in Git because the Docker build uses only the backend directory.
+
+The simulator waits one second by default after each scheduled delivery finishes. A slow delivery therefore delays the next one without triggering a burst of catch-up balls. The server commits the delivery and any prediction awards before broadcasting. AI commentary can arrive later without holding up the score.
+
+## Database design and prediction locking
+
+PostgreSQL stores fans, sessions, deliveries, predictions and chat. The [schema](backend/src/main/resources/schema.sql) uses the same five tables locally. A global sequence number orders deliveries across rounds. The leaderboard is calculated from settled predictions.
+
+Only the window advertised by `matches[0].next` accepts a prediction. The simulator and prediction endpoint share a lock, so the first delivery closes that over even when it is a wide or no-ball. A composite primary key prevents duplicate picks for the same fan, round, innings and over. See the [table relationships and settlement rules](backend/README.md#database-design).
 
 ## Run locally
 
@@ -80,11 +118,12 @@ Common errors include 401 for invalid sessions, 403 for insufficient permissions
 3. **Only an ordered ball advances the cursor.** Ignore duplicate sequences. Reconnect on a gap using the last contiguous sequence. Commentary refers to `ballSeq`. Chat and leaderboard frames leave the cursor unchanged.
 4. With synchronization enabled, verify `caught_up.through` against the cursor and refresh chat and rankings. A `reset` means the client is ahead of the server and must fetch a fresh snapshot. Reconnect delays start at 600 ms and double up to 8 seconds.
 
-## AI implementation and limits
+## AI grounding, moderation and offline access
 
-Leave `GROQ_API_KEY` unset for local rules. With a provider configured, commentary runs after the delivery commits. The model selects bounded phrase combinations. The server fills in match facts. Cached mode reuses selections, while per-ball mode can consume quota on every delivery.
-
-For questions, the server validates supported English intents and calculates the answer from a recorded match snapshot. Forecasts and unsupported questions are refused. Local checks also filter chat. Moderation can miss abuse or reject harmless text. Provider failures fall back to limited local rules. When enabled, questions and chat may be sent to the provider. Avoid personal data.
+- **Commentary.** Groq selects pairs of phrase indices using a strict JSON schema for GPT-OSS. Java validates the indices and supplies the player names and delivery facts. Cached mode reuses selections for the same outcome. If the provider fails, the original factual line remains available.
+- **Ask the Match.** The model suggests a supported lookup. The server checks it against the question and calculates the answer from recorded balls. The response identifies its source and the last delivery considered. Unsupported questions and forecasts are refused.
+- **Moderation.** Local abuse checks run before optional Groq moderation. Rejected messages never reach chat history or the live room. When the provider is unavailable, local rules provide narrower coverage. Moderation can make mistakes. Questions and messages may reach Groq when enabled, so avoid personal information.
+- **Offline PWA.** The service worker caches public app assets. The browser stores the last public score separately in local storage. The saved score can be stale. Chat, predictions and questions require a connection.
 
 ## Build and test
 
@@ -112,27 +151,18 @@ npm install --prefix backend/target/browser playwright-core
 NODE_PATH="$PWD/backend/target/browser/node_modules" node frontend/qa.cjs
 ```
 
-## Production checklist
+## Railway deployment
 
-Build the frontend first. Use `backend` as the Docker context and run **one application instance**. Each process starts its own simulator. Avoid overlapping instances during rollouts.
+The live demo runs a Dockerized Spring Boot service on Railway with PostgreSQL. The [Dockerfile](backend/Dockerfile) packages the compiled React client and Java application together. Railway serves HTTPS and the client connects over WSS on the same host.
 
-```sh
-docker build -t krikbuzz-live:local backend
-```
+Build the frontend before packaging. Use `backend` as the Docker build context and keep one active simulator. The [Railway configuration guide](backend/README.md#railway-deployment) covers database variables, health checks and recovery.
 
-| Environment variable | Purpose |
-| --- | --- |
-| `APP_BALL_INTERVAL_MS` | Delay between automatic deliveries in milliseconds (default `1000`) |
-| `PORT` | HTTP listener, default 8080 |
-| `DB_URL`, `DB_USER`, `DB_PASSWORD` | JDBC connection settings. Defaults use local H2 |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional initial admin, set both or neither. Use a fresh email and a unique 16–128 character password. Changing the variables does not rotate an existing password |
-| `GROQ_API_KEY`, `GROQ_MODEL` | Optional server-side key. The model defaults to `openai/gpt-oss-20b` |
-| `COMMENTARY_MODE` | `cached` by default or `per_ball` |
+## Scaling to 100,000 fans
 
-- **Storage:** For H2, mount a persistent volume at `/app/data` writable by UID/GID 10001. Container-local files can disappear on replacement. Alternatively, configure managed PostgreSQL with a TLS-enabled JDBC URL, separate credentials and permission to create tables and indexes. Switching databases does not migrate existing records.
-- **Recovery:** Back up the database and test restoration. Monitor disk growth because delivery history accumulates. Verify login, picks, chat and sequence continuity after a restart.
-- **Network:** Terminate HTTPS at a trusted proxy, sanitize forwarded headers and enable WebSocket upgrades on `/ws`. Use `/api/health` for liveness and verify database access separately with `/api/matches`.
-- **Secrets:** Use the host's secret manager. Keep private files, database copies and bearer tokens outside Git and the image. Review staged changes before publishing.
-- **Validation:** Test the final host with two browsers and the 50-client check. Verify provider behavior separately only when authorized.
+**Proposed design.** The measured deployment served 50 concurrent WebSocket clients. At 100,000 fans, a 1 kB frame sent once per second would require about 100 MB/s of outbound payload before chat, TLS and protocol overhead.
 
-See the [backend guide](backend/README.md) for API examples, cricket rules and scaling considerations.
+Keep one authoritative simulator and distribute committed events to multiple WebSocket gateways. Each gateway would send events to its own clients and use durable history to recover gaps. Shared rate limits, separate AI workers and staged load tests would be needed before claiming this capacity. See the [scaling plan](backend/README.md#scaling-plan).
+
+## Current limitations
+
+The app simulates one match at a time. It has no external sports feed. The simplified rules omit byes, free hits and bat runs on no-balls. Sessions and match data persist in the database, but live connections, commentary selections and parts of rate limiting are local to one process. Running independent replicas today would start competing simulators.

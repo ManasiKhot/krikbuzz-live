@@ -1,140 +1,129 @@
-# Krikbuzz Live | Spring Boot backend
+# Krikbuzz Live backend
 
-A mobile cricket match centre built with Java 21, Spring Boot, Spring JDBC, native WebSockets and a browser client served by the same app. For match `demo`, the simulator waits one second by default after each scheduled delivery finishes. Processing time adds to the interval, so a delayed delivery never triggers a catch-up burst. No external sports feed is needed.
+**[Open the live demo on Railway](https://krikbuzz-live-production-fb38300f.up.railway.app/)** · [Project overview](../README.md) · [REST API](../README.md#rest-api)
 
-## First run in Cursor on macOS
+The Java 21 Spring Boot service runs the simulated match, persists each delivery and streams committed events to fans. It serves the compiled React app, REST endpoints and raw WebSocket from one origin.
 
-Start in the backend directory containing pom.xml and mvnw. For the combined app, the root README also provides a one-command start. Go to Terminal → New Terminal. Check the installed JDKs.
+## Verification results
 
-```sh
-/usr/libexec/java_home -V
+Results for [commit `b2b17bd`](https://github.com/ManasiKhot/krikbuzz-live/commit/b2b17bdbd0915c8553afe98528275fe7e6b05dce).
+
+| Check | Recorded result |
+| --- | ---: |
+| Concurrent WebSocket clients on Railway | 50 |
+| Ordered deliveries received, 12 per client | 600/600 |
+| Maximum estimated delivery latency | 534.1 ms |
+| Maximum observed simulator interval across 125 intervals | 1.153 seconds |
+| Regular backend tests passed | 19/19 |
+
+The latency estimate measures delivery to a client. The simulator interval measures the time between consecutive balls. These are separate measurements from a specific run. They do not guarantee the same performance under different network conditions or higher load.
+
+## Request and event flow
+
+```mermaid
+flowchart LR
+    Timer[Fixed-delay scheduler] --> Match[MatchService]
+    Admin[Admin simulation request] --> Match
+    Pick[Fan prediction] --> Match
+    Match -->|Validate and write| Store[MatchStore]
+    Store -->|JDBC transaction| DB[(PostgreSQL)]
+    Match -->|After commit| Room[Room]
+    Match -->|Virtual thread| AI[MatchAI]
+    AI -->|Validated commentary| Store
+    AI -->|Later commentary frame| Room
+    DB -->|Missed balls in sequence| WS[LiveSocket writer]
+    Room -->|Queued frames| WS
+    WS --> Fan[Browser]
 ```
 
-If 21 is absent, install [Temurin JDK 21 for macOS Apple Silicon](https://adoptium.net/temurin/releases/?arch=aarch64&mode=filter&os=mac&version=21) and reopen Cursor. Use a JDK with the Java compiler. Select 21 and start the application.
+[MatchService](src/main/java/in/krikbuzz/MatchService.java) uses a fixed delay of 1,000 ms by default. The delay begins when the scheduled method returns, so time spent saving a delivery adds to the interval. A manual admin delivery is independent of this delay. Each round has two innings of up to five overs each. Ten wickets or a completed chase can end an innings early.
 
-```sh
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
-"$JAVA_HOME/bin/javac" -version
-chmod +x mvnw
-./mvnw test
-./mvnw spring-boot:run
-```
+## Database design
 
-The first run downloads Maven and dependencies. Expect 19 automatic tests and BUILD SUCCESS. Keep the server terminal open. Visit [the match](http://localhost:8080/) twice and compare the # number. Check [health](http://localhost:8080/api/health), [score and next window](http://localhost:8080/api/matches) and [ball history](http://localhost:8080/api/matches/demo/balls?since=0). Use Sign in → New here? Create account. Use synthetic data. Stop with Control+C.
+[Schema definition](src/main/resources/schema.sql) · [JDBC queries and transactions](src/main/java/in/krikbuzz/MatchStore.java)
 
-Spring Boot serves the static client directly. The default embedded H2 database is stored in data/krikbuzz.mv.db. No extra npm, Python, Docker or database install is required for local development.
-
-### A second terminal
-
-```sh
-export JAVA_HOME=$(/usr/libexec/java_home -v 21)
-./mvnw -Dtest=LiveCheck test
-```
-
-The explicit live check opens 50 sockets to the running server, measures 12 deliveries per fan (about 12 seconds at the default delay, plus setup and replay), checks every sequence and tests replay against the HTTP history. It estimates clock offset from the lowest of five HTTP round trips. Asymmetric networks can affect estimates. The maximum matters for the one-second requirement. Rerun against your own public host, replacing the example.
-
-```sh
-./mvnw -Dtest=LiveCheck -Dbase=https://YOUR-SERVICE.onrender.com test
-```
-
-## First exercise
-
-Open Cricket.java and CricketTest.java. In Cursor Ask mode, trace a wide before the first legal ball of an over. Predict the next sequence, total, overs and open prediction window. Compare with the test. Add a new test for a no-ball followed by a dot and run `./mvnw -Dtest=CricketTest test`. Keep a real history of your own changes and disclose AI assistance according to your event's rules.
-
-## Configuration and AI
-
-Copy the local example once. This file is ignored by Git and Cursor indexing. Never post secrets in chat or commit them.
-
-```sh
-cp -n local.example.properties local.properties
-open -e local.properties
-```
-
-| Local setting | Host environment | Purpose |
+| Table | Key and relationships | Purpose |
 | --- | --- | --- |
-| app.groq-key | GROQ_API_KEY | Private key from [Groq](https://console.groq.com/keys) |
-| app.groq-model | GROQ_MODEL | Defaults to `openai/gpt-oss-20b` with strict JSON output for commentary. Verify in [the model list](https://console.groq.com/docs/models) |
-| app.ball-interval-ms | APP_BALL_INTERVAL_MS | Fixed delay in milliseconds, default `1000` |
-| app.commentary-mode | COMMENTARY_MODE | `cached` by default or `per_ball` |
-| app.admin-email | ADMIN_EMAIL | Fresh admin address for first startup |
-| app.admin-password | ADMIN_PASSWORD | Unique admin password of 16–128 characters |
+| `fans` | Primary key `id`, unique email | Display name, salted PBKDF2 hash and server-assigned role |
+| `sessions` | Primary key `digest`, foreign key `fan_id` | Token digest and expiry. Each fan can have multiple sessions |
+| `balls` | Primary key `seq`, index on `(round_id, seq)` | Serialized delivery and score snapshot for replay and restart |
+| `picks` | Primary key `(fan_id, round_id, innings, over_no)`, foreign key `fan_id` | Bucket, actual runs, awarded points and cancellation flag |
+| `messages` | Primary key `id`, foreign key `fan_id`, index on `(fan_id, sent)` | Accepted chat and rolling message counts |
 
-Restart after changes. For local use, edit local.properties. For hosting, leave the file out and set dashboard variables. Both admin properties can stay blank. If both are set, the first startup creates an admin in the database. An existing fan can never be promoted by signup. Existing admin passwords are not rotated by changing startup settings. Sign in using the regular login endpoint.
+### Prediction locking and settlement
 
-Use this separate, opt-in test with your own key. It consumes up to three calls with synthetic data. The normal test suite uses no model credits.
+1. Read `next` from `GET /api/matches`. Send the round, innings and over with one bucket of `0-5`, `6-10` or `11+`.
+2. The same server lock serializes window checks, inserts and deliveries. The first event closes that over, including a wide or no-ball. The database rejects concurrent duplicates through the primary key. A locked or duplicate pick returns HTTP 409.
+3. At over completion, the server inserts the ball and settles predictions in one transaction. The exact bucket earns 10 points, an adjacent bucket 3 and the opposite bucket 0. A final partial over settles at its actual total. Unstarted cancelled overs are void.
+4. After commit the server publishes the ball and refreshed leaderboard. Rankings sum settled points across rounds. Open picks have null points and do not contribute.
+
+## WebSocket replay
+
+Connect to `/ws?matchId=demo&since=42` with the latest contiguous delivery sequence. The browser adds `&sync=1`. This is a raw WebSocket protocol.
+
+- **Subscribe.** Under the simulator lock, register the fan and record the committed cutoff. New live frames enter a bounded queue while the writer reads missed deliveries in ascending pages of up to 128.
+- **Catch up.** With synchronization enabled, the server sends `caught_up` with `through` equal to the cutoff before draining queued frames. The browser checks that value, refreshes chat and rankings and displays a recap.
+- **Advance.** Only a contiguous `ball` advances the browser cursor. A wide or no-ball increments the sequence without consuming a legal ball. Commentary uses `ballSeq`. Chat and leaderboard updates never advance the cursor.
+- **Recover.** Ignore duplicates and reconnect on a gap. A cursor ahead of the server produces a `reset` for synchronized clients, prompting a new snapshot. If a fan’s 256-frame queue fills, the server disconnects that fan so other clients can continue.
+
+The [browser client](../frontend/src/useMatch.ts) retries from 600 ms up to 8 seconds. The [service worker](../frontend/public/sw.js) caches public assets only. Offline reloads show the last locally saved score until replay restores live state.
+
+## AI and chat safety
+
+[MatchAI](src/main/java/in/krikbuzz/MatchAI.java) runs commentary after the ball has been published. GPT-OSS commentary requests use strict JSON output, low reasoning effort and a 1,024-token completion budget. The server accepts only valid pairs of opening and ending indices for that outcome. Cached mode reuses those choices and inserts the current names on each delivery. Failed generation leaves the immediate factual commentary intact.
+
+Ask the Match supports typed questions and suggestions. The server checks the proposed lookup against its supported English vocabulary and calculates the answer from saved deliveries. Top scorer combines both innings unless an innings is specified, excludes extras and reports ties. Other metrics refer to the current innings. Predictions about future results are refused.
+
+Chat passes through local checks and optional model moderation before storage or broadcast. A blocked message returns HTTP 422. The server counts accepted messages inside the write lock and returns HTTP 429 after five per fan in a rolling ten-second window. The count survives restart because it uses stored timestamps. Separate in-memory attempt limits protect provider quota.
+
+Without a key, or when the provider fails, local rules remain available. They cover fewer cases. Moderation can produce false positives and misses. When enabled, the provider may receive questions and chat text. Keep personal data out of both.
+
+## Railway deployment
+
+The production app uses a Railway web service built from the [Dockerfile](Dockerfile) and a Railway PostgreSQL database. Local development defaults to file-backed H2. The application stores production records in PostgreSQL independently of the container filesystem.
+
+1. From the repository root, run `(cd frontend && npm ci && npm run build)`. Include the generated `backend/src/main/resources/static` files in the build source.
+2. Set the Railway application root to `backend`. The Docker build uses a Java 21 JDK to package the JAR and a Java 21 runtime to run it as a non-root user. Keep one active application instance because every instance owns a simulator.
+3. Connect the PostgreSQL service through Railway variables. Construct `DB_URL` in JDBC format, for example `jdbc:postgresql://<host>:<port>/<database>`. Supply the username and password separately. A plain `postgresql://` connection string cannot be passed unchanged to the JDBC driver.
+4. Use `/api/health` for liveness. Check `/api/matches` for a progressing sequence and verify WSS upgrades on `/ws`. After replacement, confirm that login, chat, predictions and sequence continuity survive.
+
+| Railway variable | Meaning |
+| --- | --- |
+| `PORT` | Railway-provided HTTP port, default 8080 locally |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | PostgreSQL JDBC URL and credentials from the database service |
+| `APP_BALL_INTERVAL_MS` | Delay after a scheduled delivery, default 1000 ms |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional initial admin. Set both or neither. Use a new address and a unique 16–128 character password |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Optional server-side provider key and model override. Default model is `openai/gpt-oss-20b` |
+| `COMMENTARY_MODE` | Defaults to `cached`. The `per_ball` option can consume quota on every delivery |
+
+Use Railway variables for secrets and keep `local.properties` out of Git and Docker. Changing the bootstrap password does not rotate an existing admin password. The database user needs permission to create tables and indexes. Switching from H2 does not migrate data. Monitor history growth, back up PostgreSQL and test restores.
+
+## Run and verify
+
+From the repository root, run `sh start.sh` with JDK 21 installed. The bundled UI opens at [localhost:8080](http://localhost:8080/). For the commands below, work in `backend`.
 
 ```sh
-./mvnw -Dtest=GroqCheck test
+sh mvnw test
 ```
 
-- **Commentary.** The committed ball carries an immediate factual line. A Java virtual thread asks Groq to compose calls using valid opening and ending phrases for that delivery. Only bounded index pairs are accepted. Names are filled from the ball. A successful result is stored and sent as a commentary frame keyed by ballSeq. Cached mode reuses model-composed phrases for identical outcomes and conserves quota. For a fresh model request on each delivery choose per_ball, subject to rate limits and failures. With the default delay, automatic deliveries in per-ball mode can approach 60 requests per minute or 86,400 per day before chat and Q&A. Check [provider quotas](https://console.groq.com/docs/rate-limits) and costs. State the chosen mode to reviewers.
-- **Ask.** The model identifies a supported lookup and whether to cite a delivery. The server checks the intent against a small English vocabulary and computes all numbers from a saved snapshot. It never uses free-form model statistics or SQL. Unrecognized wording and forecasts are refused. Match top scorer combines both innings unless the question specifies an innings. It excludes extras and reports ties. Other metrics refer to the current innings. Try “Who is the top scorer?”, “What is the run rate?”, “How many sixes?” and “Who will win tomorrow?”.
-- **Chat.** The server applies local checks and model moderation before writing or broadcasting. A rejected message returns 422. An accepted message limit of five per rolling ten seconds is checked inside the chat write lock. A separate attempt cap limits model traffic. Moderation can make mistakes. Keep personal information out of messages and questions, which may be sent to Groq when enabled.
-- **Failures.** With a blank key, invalid response, timeout or exhausted quota, local rules remain available. An actual model response is marked groq. Local rules are less comprehensive. Demonstrate genuine provider access before claiming the AI requirements.
+The regular suite uses isolated H2 data and local rules. It tests authentication, replay, scoring, concurrent picks, chat limits, commentary validation and recovery after a database restart. Live provider and hosted PostgreSQL checks are separate.
 
-## Where the code lives
+With the local service already running, use a separate terminal for the 50-client check.
 
-Open src/main/java/in/krikbuzz. The request paths are in ApiController.java. Tests are under src/test/java/in/krikbuzz.
+```sh
+sh mvnw -Dtest=LiveCheck test
+```
 
-| Class | Purpose |
-| --- | --- |
-| KrikbuzzApplication | Starts Spring Boot and scheduling |
-| Cricket | Immutable state records, scoring, strike, window and points |
-| MatchService | Scheduler, one ordered producer, prediction locks and background commentary |
-| MatchStore | Parameterized SQL, transactions, replay pages, board and chat history |
-| LiveSocket and Room | Plain WebSocket, one bounded queue and one writer per fan |
-| AuthService | Salted PBKDF2 password hashes, server-side roles and random bearer sessions |
-| ChatService and MatchAI | Moderation, grounded Q&A and bounded model calls |
-| src/main/resources/schema.sql | Creates durable tables and indexes |
-| src/main/resources/static | Generated React bundle. Edit frontend/src at the project root |
+[LiveCheck](src/test/java/in/krikbuzz/LiveCheck.java) accepts `-Dbase=https://<authorized-host>` for remote checks. It estimates clock offset from the shortest of five HTTP round trips, verifies sequence continuity and compares reconnect replay against HTTP history. Network asymmetry can affect latency estimates. The 125-interval timing sample was a separate measurement.
 
-## Contract and examples
+The optional `GroqCheck` uses real provider quota. It is excluded from the regular suite. See the [REST contract](../README.md#rest-api) for request bodies, access requirements and response codes.
 
-All paths below are relative to your origin. M means /api/matches/demo. For authenticated routes use the HTTP header `Authorization: Bearer YOUR_TOKEN`. Sessions expire after 24 hours. The database stores a digest of each random token. The browser uses sessionStorage.
+## Scaling plan
 
-| Method and path | Usage |
-| --- | --- |
-| GET /api/health | Returns {"status":"ok"} |
-| POST /api/auth/signup | {"email":"fan@example.test","password":"unique-test-value","name":"Fan"} |
-| POST /api/auth/login | Same email and password. Both endpoints return token and user |
-| POST /api/auth/logout | Invalidate this bearer token |
-| GET /api/matches | matches[0] contains score, seq, next, recent and AI status |
-| GET M/balls?since=42 | All balls with seq greater than 42, in order |
-| WS /ws?matchId=demo&since=42 | Raw WebSocket. Only type=ball advances the sequence |
-| POST M/predictions | Use innings and over from matches[0].next, optional roundId and bucket 0-5, 6-10 or 11+ |
-| GET M/predictions | The fan’s ten most recent predictions |
-| GET M/leaderboard | Up to 50 ranked fans, cumulative across rounds |
-| GET M/chat | Latest 50 accepted messages |
-| POST M/chat | {"text":"Beautiful strike!"} |
-| POST M/ask | {"question":"Who is the top scorer?"} returns answer, source and asOf |
-| POST M/simulate | Admin only. Adds one delivery without stopping the clock |
+**Target for future testing: 100,000 concurrent fans.** The current single-process implementation has been measured with 50 concurrent clients. One 1 kB event per second for 100,000 fans would generate about 100 MB/s of payload before protocol overhead, chat and replay.
 
-In Postman use Body → raw → JSON. After signup, choose Authorization → Bearer Token and paste just the token. Exercise the simulate endpoint without a token (401), with a fan (403) and with a private admin (200). A duplicate or locked prediction returns 409. Blocked text returns 422. Excessive messages return 429.
-
-## Walkthrough
-
-**How replay stays ordered.** A single JVM owns the simulator. MatchService synchronizes subscription and ticks on the same monitor. Subscription registers a bounded per-client queue and captures the latest committed seq. A writer reads the missed rows in ascending pages through that cutoff. Later events wait in the queue. After replay it drains the queue. Slow consumers disconnect and can reconnect by cursor. Only ball messages advance the cursor. The browser requests an optional sync=1 marker, counts missed deliveries for its recap and reloads chat and leaderboard after catching up. It skips duplicates and reconnects on gaps. The snapshot contains at most 60 recent deliveries and the UI displays up to 30 at once. The HTTP endpoint retains full history.
-
-**Cricket and predictions.** Each round lasts two innings of up to five overs. Ten wickets or a completed chase can finish an innings early. Round boundaries reset score and preserve seq. Wides and no-balls add one extra and zero legal balls. This demo omits byes, free hits and bat runs on no-balls. Rate is runs times six divided by legal balls. Only the advertised next window accepts picks. Innings and overs start at 1. The first delivery locks the over, even a wide. A primary key covers fan, round, innings and over. A correct bucket gets 10, adjacent 3 and opposite 0. The final partial over settles at its actual total. Unstarted cancelled overs are void. The ball and resulting awards commit together before broadcast.
-
-**Scaling.** Start by measuring memory per connection, open file limits, p99 and max fan-out lag, queue depth, bandwidth and database writes. At 100,000 fans, 1 kB per delivery at one delivery per second is roughly 100 MB/s before overhead and chat. Move to one elected simulator, multiple socket gateways, durable shared PostgreSQL history indexed by match and sequence, shared rate limits and external AI workers. Redis pub/sub can notify gateways. Durable storage still supplies replay. The starter supports one demo match and one JVM. Additional matches need match IDs throughout keys, queries and room routing.
-
-## Deploy one instance
-
-A Dockerfile is supplied for a [Docker web service on Render](https://render.com/docs/docker). Set the service root to backend. Use one always-on instance, branch main and health path /api/health. The app respects PORT. Serve HTTPS and WSS. Review costs before provisioning. Two alternatives for persistence are available.
-
-1. **H2.** Mount a [persistent disk](https://render.com/docs/disks) at /app/data. Keep the DB variables unset. A sleeping instance with temporary files does not meet the always-live requirement.
-2. **PostgreSQL.** Use an empty database and set DB_URL to a JDBC URL such as jdbc:postgresql://HOST:5432/DBNAME?sslmode=require along with DB_USER and DB_PASSWORD. Follow the provider's TLS settings. The PostgreSQL driver is included. Existing H2 records are not automatically migrated.
-
-Verify on a real deployment. Register a test fan, post chat, predict, restart and check login, messages, prediction and increasing seq. Open a signed-out link on mobile data. Run LiveCheck from another connection. Save measured results and limitations. Keep the service active through judging.
-
-## Troubleshooting
-
-- **No pom.xml**. Run pwd and ls. Open the unzipped folder containing pom.xml.
-- **Release 21 not supported**. Install the full JDK and check the Java version printed by ./mvnw -v in this terminal.
-- **Permission denied**. Use chmod +x mvnw or sh mvnw test.
-- **Port 8080 busy**. Stop the earlier instance before restarting. Two processes cannot share this embedded file.
-- **Blank offline page**. Load the site once online over HTTPS or localhost and wait for the service worker. Offline mode shows the most recent saved score.
-- **AI fallback**. Check local.properties, restart and run the opt-in GroqCheck. Confirm your model and rate limits.
-
-The scorecard works offline. When online, sign in to Ask the Match and type a question or select a suggestion. Multi-instance Redis, push alerts and AI innings summaries are outside this starter.
+1. **Protect the write order.** Elect one simulator per match and prevent a former leader from writing after failover. Route predictions through the same owner to preserve the lock boundary. Keep ball insertion and settlement atomic.
+2. **Distribute delivery.** Publish committed sequences through a transactional outbox to a broker. Split sockets across gateways behind a WebSocket-capable load balancer. Each gateway should distribute a single event to its local subscribers and recover gaps from PostgreSQL.
+3. **Control reconnect load.** Keep bounded per-client queues, add randomized reconnect delays and cache recent replay pages. Monitor queue depth, memory per socket, open files, bandwidth and database reads.
+4. **Isolate expensive work.** Share rate limits across gateways, move model calls to bounded workers and cache rankings after settlement. Keep moderation ahead of message publication.
+5. **Validate capacity in stages.** Increase concurrent clients gradually, measure p95, p99 and maximum delivery delay, and test slow readers, mass reconnects and simulator failover. Check for duplicate sequences and double awards at each stage.
