@@ -39,7 +39,7 @@ public class MatchService {
             "ai",ai.status(),"commentaryMode",ai.mode());
     }
 
-    @Scheduled(fixedRate=2500)
+    @Scheduled(fixedDelayString="${app.ball-interval-ms:1000}")
     public void simulate() {
         if (autoplay) tick(randomOutcome());
     }

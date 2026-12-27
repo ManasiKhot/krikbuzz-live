@@ -1,6 +1,6 @@
 # Krikbuzz Live | Spring Boot backend
 
-A mobile cricket match centre built with Java 21, Spring Boot, Spring JDBC, native WebSockets and a browser client served by the same app. The simulator creates a delivery every 2.5 seconds for match `demo`. No external sports feed is needed.
+A mobile cricket match centre built with Java 21, Spring Boot, Spring JDBC, native WebSockets and a browser client served by the same app. For match `demo`, the simulator waits one second by default after each scheduled delivery finishes. Processing time adds to the interval, so a delayed delivery never triggers a catch-up burst. No external sports feed is needed.
 
 ## First run in Cursor on macOS
 
@@ -31,7 +31,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 21)
 ./mvnw -Dtest=LiveCheck test
 ```
 
-The explicit live check opens 50 sockets to the running server, measures 12 deliveries per fan (about 30 seconds), checks every sequence and tests replay against the HTTP history. It estimates clock offset from the lowest of five HTTP round trips. Asymmetric networks can affect estimates. The maximum matters for the one-second requirement. Rerun against your own public host, replacing the example.
+The explicit live check opens 50 sockets to the running server, measures 12 deliveries per fan (about 12 seconds at the default delay, plus setup and replay), checks every sequence and tests replay against the HTTP history. It estimates clock offset from the lowest of five HTTP round trips. Asymmetric networks can affect estimates. The maximum matters for the one-second requirement. Rerun against your own public host, replacing the example.
 
 ```sh
 ./mvnw -Dtest=LiveCheck -Dbase=https://YOUR-SERVICE.onrender.com test
@@ -54,7 +54,8 @@ open -e local.properties
 | --- | --- | --- |
 | app.groq-key | GROQ_API_KEY | Private key from [Groq](https://console.groq.com/keys) |
 | app.groq-model | GROQ_MODEL | Defaults to `openai/gpt-oss-20b` with strict JSON output for commentary. Verify in [the model list](https://console.groq.com/docs/models) |
-| app.commentary-mode | COMMENTARY_MODE | cached or per_ball |
+| app.ball-interval-ms | APP_BALL_INTERVAL_MS | Fixed delay in milliseconds, default `1000` |
+| app.commentary-mode | COMMENTARY_MODE | `cached` by default or `per_ball` |
 | app.admin-email | ADMIN_EMAIL | Fresh admin address for first startup |
 | app.admin-password | ADMIN_PASSWORD | Unique admin password of 16–128 characters |
 
@@ -66,7 +67,7 @@ Use this separate, opt-in test with your own key. It consumes up to three calls 
 ./mvnw -Dtest=GroqCheck test
 ```
 
-- **Commentary.** The committed ball carries an immediate factual line. A Java virtual thread asks Groq to compose calls using valid opening and ending phrases for that delivery. Only bounded index pairs are accepted. Names are filled from the ball. A successful result is stored and sent as a commentary frame keyed by ballSeq. Cached mode reuses model-composed phrases for identical outcomes and conserves quota. For a fresh model request on each delivery choose per_ball, subject to rate limits and failures. At 2.5 seconds per ball this is 24 requests per minute or 34,560 per day before chat and Q&A. Check [provider quotas](https://console.groq.com/docs/rate-limits) and costs. State the chosen mode to reviewers.
+- **Commentary.** The committed ball carries an immediate factual line. A Java virtual thread asks Groq to compose calls using valid opening and ending phrases for that delivery. Only bounded index pairs are accepted. Names are filled from the ball. A successful result is stored and sent as a commentary frame keyed by ballSeq. Cached mode reuses model-composed phrases for identical outcomes and conserves quota. For a fresh model request on each delivery choose per_ball, subject to rate limits and failures. With the default delay, automatic deliveries in per-ball mode can approach 60 requests per minute or 86,400 per day before chat and Q&A. Check [provider quotas](https://console.groq.com/docs/rate-limits) and costs. State the chosen mode to reviewers.
 - **Ask.** The model identifies a supported lookup and whether to cite a delivery. The server checks the intent against a small English vocabulary and computes all numbers from a saved snapshot. It never uses free-form model statistics or SQL. Unrecognized wording and forecasts are refused. Match top scorer combines both innings unless the question specifies an innings. It excludes extras and reports ties. Other metrics refer to the current innings. Try “Who is the top scorer?”, “What is the run rate?”, “How many sixes?” and “Who will win tomorrow?”.
 - **Chat.** The server applies local checks and model moderation before writing or broadcasting. A rejected message returns 422. An accepted message limit of five per rolling ten seconds is checked inside the chat write lock. A separate attempt cap limits model traffic. Moderation can make mistakes. Keep personal information out of messages and questions, which may be sent to Groq when enabled.
 - **Failures.** With a blank key, invalid response, timeout or exhausted quota, local rules remain available. An actual model response is marked groq. Local rules are less comprehensive. Demonstrate genuine provider access before claiming the AI requirements.
@@ -116,7 +117,7 @@ In Postman use Body → raw → JSON. After signup, choose Authorization → Bea
 
 **Cricket and predictions.** Each round lasts two innings of up to five overs. Ten wickets or a completed chase can finish an innings early. Round boundaries reset score and preserve seq. Wides and no-balls add one extra and zero legal balls. This demo omits byes, free hits and bat runs on no-balls. Rate is runs times six divided by legal balls. Only the advertised next window accepts picks. Innings and overs start at 1. The first delivery locks the over, even a wide. A primary key covers fan, round, innings and over. A correct bucket gets 10, adjacent 3 and opposite 0. The final partial over settles at its actual total. Unstarted cancelled overs are void. The ball and resulting awards commit together before broadcast.
 
-**Scaling.** Start by measuring memory per connection, open file limits, p99 and max fan-out lag, queue depth, bandwidth and database writes. At 100,000 fans, 1 kB per delivery every 2.5 seconds is roughly 40 MB/s before overhead and chat. Move to one elected simulator, multiple socket gateways, durable shared PostgreSQL history indexed by match and sequence, shared rate limits and external AI workers. Redis pub/sub can notify gateways. Durable storage still supplies replay. The starter supports one demo match and one JVM. Additional matches need match IDs throughout keys, queries and room routing.
+**Scaling.** Start by measuring memory per connection, open file limits, p99 and max fan-out lag, queue depth, bandwidth and database writes. At 100,000 fans, 1 kB per delivery at one delivery per second is roughly 100 MB/s before overhead and chat. Move to one elected simulator, multiple socket gateways, durable shared PostgreSQL history indexed by match and sequence, shared rate limits and external AI workers. Redis pub/sub can notify gateways. Durable storage still supplies replay. The starter supports one demo match and one JVM. Additional matches need match IDs throughout keys, queries and room routing.
 
 ## Deploy one instance
 

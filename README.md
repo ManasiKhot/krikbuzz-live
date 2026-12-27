@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-A real-time cricket match centre built for the India AI Open AccioJob competition. Follow a simulated five-over match, predict the next over, chat with other fans and ask questions about recorded deliveries. Open the app in two tabs to watch the same score update every 2.5 seconds.
+A real-time cricket match centre built for the India AI Open AccioJob competition. Follow a simulated five-over match, predict the next over, chat with other fans and ask questions about recorded deliveries. Open the app in two tabs to watch the same score update live. By default, the simulator waits one second after each delivery finishes before starting the next. Slow deliveries won’t trigger a burst of catch-up balls.
 
 ## Features
 
@@ -122,6 +122,7 @@ docker build -t krikbuzz-live:local backend
 
 | Environment variable | Purpose |
 | --- | --- |
+| `APP_BALL_INTERVAL_MS` | Delay between automatic deliveries in milliseconds (default `1000`) |
 | `PORT` | HTTP listener, default 8080 |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | JDBC connection settings. Defaults use local H2 |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional initial admin, set both or neither. Use a fresh email and a unique 16–128 character password. Changing the variables does not rotate an existing password |
