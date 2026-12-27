@@ -20,7 +20,7 @@ chmod +x mvnw
 ./mvnw spring-boot:run
 ```
 
-The first run downloads Maven and dependencies. Expect 17 automatic tests and BUILD SUCCESS. Keep the server terminal open. Visit [the match](http://localhost:8080/) twice and compare the # number. Check [health](http://localhost:8080/api/health), [score and next window](http://localhost:8080/api/matches) and [ball history](http://localhost:8080/api/matches/demo/balls?since=0). Use Sign in → New here? Create account. Use synthetic data. Stop with Control+C.
+The first run downloads Maven and dependencies. Expect 19 automatic tests and BUILD SUCCESS. Keep the server terminal open. Visit [the match](http://localhost:8080/) twice and compare the # number. Check [health](http://localhost:8080/api/health), [score and next window](http://localhost:8080/api/matches) and [ball history](http://localhost:8080/api/matches/demo/balls?since=0). Use Sign in → New here? Create account. Use synthetic data. Stop with Control+C.
 
 Spring Boot serves the static client directly. The default embedded H2 database is stored in data/krikbuzz.mv.db. No extra npm, Python, Docker or database install is required for local development.
 
@@ -53,7 +53,7 @@ open -e local.properties
 | Local setting | Host environment | Purpose |
 | --- | --- | --- |
 | app.groq-key | GROQ_API_KEY | Private key from [Groq](https://console.groq.com/keys) |
-| app.groq-model | GROQ_MODEL | A model with JSON output. Verify in [the model list](https://console.groq.com/docs/models) |
+| app.groq-model | GROQ_MODEL | Defaults to `openai/gpt-oss-20b` with strict JSON output for commentary. Verify in [the model list](https://console.groq.com/docs/models) |
 | app.commentary-mode | COMMENTARY_MODE | cached or per_ball |
 | app.admin-email | ADMIN_EMAIL | Fresh admin address for first startup |
 | app.admin-password | ADMIN_PASSWORD | Unique admin password of 16–128 characters |

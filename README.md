@@ -125,7 +125,7 @@ docker build -t krikbuzz-live:local backend
 | `PORT` | HTTP listener, default 8080 |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | JDBC connection settings. Defaults use local H2 |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional initial admin, set both or neither. Use a fresh email and a unique 16–128 character password. Changing the variables does not rotate an existing password |
-| `GROQ_API_KEY`, `GROQ_MODEL` | Optional server-side provider credentials and model selection |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Optional server-side key. The model defaults to `openai/gpt-oss-20b` |
 | `COMMENTARY_MODE` | `cached` by default or `per_ball` |
 
 - **Storage:** For H2, mount a persistent volume at `/app/data` writable by UID/GID 10001. Container-local files can disappear on replacement. Alternatively, configure managed PostgreSQL with a TLS-enabled JDBC URL, separate credentials and permission to create tables and indexes. Switching databases does not migrate existing records.

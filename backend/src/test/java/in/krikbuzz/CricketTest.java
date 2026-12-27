@@ -58,7 +58,7 @@ class CricketTest {
     @Test void untrustedModelCannotPutNumbersInAnAnswer() {
         var json=JsonMapper.builder().build();
         var ai=new MatchAI(json,"fake","test","per_ball") {
-            @Override JsonNode call(String instruction,Object input) {
+            @Override JsonNode call(String instruction,Object input,boolean commentary) {
                 return json.readTree("""
                     {"answer":"A Roy has 999 runs","lookup":"top","calls":[[99,99]],"block":true}
                     """);
@@ -76,7 +76,7 @@ class CricketTest {
     @Test void constrainedCallUsesRealName() {
         var json=JsonMapper.builder().build();
         var ai=new MatchAI(json,"fake","test","cached") {
-            @Override JsonNode call(String instruction,Object input) {
+            @Override JsonNode call(String instruction,Object input,boolean commentary) {
                 return json.readTree("{\"calls\":[[0,0]]}");
             }
         };

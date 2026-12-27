@@ -37,21 +37,45 @@ public class MatchAI {
     String status() { return status; }
     String mode() { return mode; }
 
+    // Keep provider diagnostics free of headers, credentials and response bodies.
+    void providerResponse(int code) {
+        if (code==429) retryAt=System.currentTimeMillis()+30_000;
+    }
+
+    Map<String,Object> payload(List<?> messages,boolean commentary) {
+        if (commentary && model.startsWith("openai/gpt-oss-")) {
+            // The model can only choose indices. The server supplies every word and name.
+            var pair=Map.of("type","array","items",Map.of("type","integer"));
+            var schema=Map.of("type","object","additionalProperties",false,
+                "required",List.of("calls"),
+                "properties",Map.of("calls",Map.of("type","array","items",pair)));
+            var format=Map.of("type","json_schema","json_schema",
+                Map.of("name","cricket_calls","strict",true,"schema",schema));
+            return Map.of("model",model,"messages",messages,"temperature",0.25,
+                "max_completion_tokens",1024,"reasoning_effort","low","response_format",format);
+        }
+        return Map.of("model",model,"messages",messages,"temperature",0.25,
+            "max_tokens",120,"response_format",Map.of("type","json_object"));
+    }
+
     JsonNode call(String instruction,Object input) {
+        return call(instruction,input,false);
+    }
+
+    JsonNode call(String instruction,Object input,boolean commentary) {
         JsonNode empty=json.createObjectNode();
         if (!enabled() || System.currentTimeMillis()<retryAt || !capacity.tryAcquire()) return empty;
         try {
             var messages=List.of(Map.of("role","system","content",instruction+" Reply with JSON only."),
                 Map.of("role","user","content",json.writeValueAsString(input)));
-            var payload=Map.of("model",model,"messages",messages,"temperature",0.25,
-                "max_tokens",120,"response_format",Map.of("type","json_object"));
+            var payload=payload(messages,commentary);
             var request=HttpRequest.newBuilder(URI.create("https://api.groq.com/openai/v1/chat/completions"))
                 .timeout(Duration.ofSeconds(4)).header("Content-Type","application/json")
                 .header("Authorization","Bearer "+key)
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build();
             var response=client.send(request,HttpResponse.BodyHandlers.ofString());
+            providerResponse(response.statusCode());
             if (response.statusCode()!=200) {
-                if (response.statusCode()==429) retryAt=System.currentTimeMillis()+30_000;
                 status="fallback";
                 return empty;
             }
@@ -97,7 +121,7 @@ public class MatchAI {
             var result=call("""
                 Compose three distinct cricket calls solely from this event. For each, pair an opening
                 with an ending using zero-based indices. Minimize repetition. Format {"calls":[[0,2],[2,1],[1,0]]}.
-                """,facts);
+                """,facts,true);
             List<String> valid=new ArrayList<>();
             for (var pair:result.path("calls")) {
                 if (!pair.isArray() || pair.size()!=2 || !pair.get(0).isInt() || !pair.get(1).isInt()) continue;
